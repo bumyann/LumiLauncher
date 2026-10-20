@@ -1,6 +1,8 @@
 # LumiLauncher
 
-A simple launcher for [Lumiverse](https://lumiverse.chat) — no terminal required.
+<img src="https://i.imgur.com/ZrNcLTc.png" alt="F.A.Y.E.">
+
+A simple launcher for [Lumiverse](https://lumiverse.chat) — no terminal required!
 
 Instead of opening PowerShell every time, just double-click LumiLauncher. It handles starting, stopping, and updating Lumiverse for you, and shows plain-English messages instead of raw error codes.
 
@@ -8,13 +10,11 @@ Instead of opening PowerShell every time, just double-click LumiLauncher. It han
 
 ## Download
 
-Grab the latest `.exe` installer from the [Releases](https://github.com/bumyann/LumiLauncher/releases) page. Install it, open it, done.
+Grab the latest installer from the [Releases](https://github.com/bumyann/LumiLauncher/releases) page. Install it, open it, done.
 
 ---
 
 ## Requirements
-
-- Windows 10 or 11
 - [Lumiverse](https://lumiverse.chat/guides/getting-started/installation/) already cloned/installed on your machine
 - [Git for Windows](https://git-scm.com/download/win) — only needed if you want to pull Lumiverse updates from inside the launcher
 

@@ -1,12 +1,13 @@
 {
   "name": "lumilauncher",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "description": "A launcher for Lumiverse with human-readable error handling",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
     "build": "electron-builder --win --publish never",
-    "release": "electron-builder --win --mac --linux --publish always"
+    "release": "electron-builder --win --mac --linux --publish always",
+    "test": "node --test"
   },
   "build": {
     "appId": "com.bumyann.lumilauncher",
@@ -45,12 +46,14 @@
   "author": "bumyann",
   "license": "MIT",
   "devDependencies": {
-    "electron": "^43.0.0",
+    "electron": "^43.10.1",
     "electron-builder": "^26.15.3"
   },
   "dependencies": {
-    "electron-updater": "^6.8.9",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
+    "electron-updater": "^6.8.11",
     "node-pty": "^1.1.0",
-    "ws": "^8.18.0"
+    "ws": "^8.23.4"
   }
 }

@@ -28,6 +28,11 @@ contextBridge.exposeInMainWorld('lumi', {
   getVersion:             ()       => ipcRenderer.invoke('get-version'),
   minimize:              ()       => ipcRenderer.send('window-minimize'),
   hide:                  ()       => ipcRenderer.send('window-hide'),
+  status: () => ipcRenderer.invoke('lumi-status'),
+  openShell: () => ipcRenderer.invoke('shell-open'),
+  shellWrite: data => ipcRenderer.send('shell-write', data),
+  shellResize: (cols, rows) => ipcRenderer.send('shell-size', cols, rows),
+  onShellOutput: cb => ipcRenderer.on('shell-output', (_, data) => cb(data)),
   termInput:             (data)   => ipcRenderer.send('term-input', data),
   termResize:            (c, r)   => ipcRenderer.send('term-resize', { cols: c, rows: r }),
 

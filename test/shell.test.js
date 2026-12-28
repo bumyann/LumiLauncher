@@ -1,0 +1,35 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { pathToFileURL } = require('node:url');
+const path = require('node:path');
+const registerShell = require('../desktop-shell');
+
+test('only the local desktop can open, reuse and close the independent shell', t => {
+  const ipc = new EventEmitter();
+  const handlers = {};
+  ipc.handle = (name, fn) => { handlers[name] = fn; };
+  const contents = new EventEmitter();
+  contents.mainFrame = { url: pathToFileURL(path.resolve(__dirname, '../index.html')).href };
+  const local = { sender: contents, senderFrame: contents.mainFrame };
+  const other = { sender: contents, senderFrame: { url: 'http://localhost:7861/' } };
+  const proc = { onData() {}, onExit() {}, write: t.mock.fn(), kill: t.mock.fn() };
+  const spawn = t.mock.method(require('node-pty'), 'spawn', () => proc);
+  const config = { lumiversePath: '' };
+  const close = registerShell(ipc, { webContents: contents }, () => config);
+  const open = handlers['shell-open'];
+  assert.throws(() => open(other), /Desktop only/);
+  assert.throws(() => open(local), /Select your Lumiverse folder/);
+  config.lumiversePath = __dirname;
+  open(local);
+  open(local);
+  assert.equal(spawn.mock.callCount(), 1);
+  assert.equal(spawn.mock.calls[0].arguments[2].cwd, __dirname);
+  ipc.emit('shell-write', other, 'ignored');
+  ipc.emit('shell-write', local, 'git status');
+  assert.equal(proc.write.mock.callCount(), 1);
+  assert.deepEqual(proc.write.mock.calls[0].arguments, ['git status']);
+  contents.emit('destroyed');
+  close();
+  assert.equal(proc.kill.mock.callCount(), 1);
+});

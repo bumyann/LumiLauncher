@@ -30,7 +30,7 @@ If Lumiverse is already set up, it'll just start normally.
 
 ## Features
 
-- **One-click launch** — starts Lumiverse and clears port conflicts automatically
+- **One-click launch** — starts Lumiverse and warns if port 7860 is already occupied
 - **Human-readable errors** — tells you what went wrong and how to fix it, in plain English
 - **Built-in terminal** — handles first-time setup wizard, passwords, and interactive prompts
 - **Lumiverse updates** — pull the latest commits (main or staging branch) from the Updates tab
@@ -49,13 +49,22 @@ If Lumiverse is already set up, it'll just start normally.
 
 ---
 
+## Running commands
+
+Open **PowerShell** on the desktop to run commands such as `git status` in your configured Lumiverse folder. You can do this even when Lumiverse is stopped. Switching tabs keeps your session alive. Type `exit` and select the tab again to start a fresh session after changing folders. The **Terminal** tab stays connected to Lumiverse for setup and prompts. Remote clients cannot use the desktop shell.
+
+## Remote status
+
+With remote access enabled, the dashboard reports on the Lumiverse process started by this launcher. The host checks for an HTTP response on port 7860 every five seconds. **Unresponsive** means the process is present but the web check failed. During first-time setup, check the Terminal for pending prompts. **Disconnected** means the phone lost contact with LumiLauncher and the server state is unknown. Returning to the tab requests a fresh status.
+
+Keep the remote link private. Use a trusted network such as Tailscale. If Tailscale is unavailable, the launcher can listen on all interfaces. Avoid exposing the dashboard to the public internet.
+
 ## Error messages explained
 
 | What you see | What it means |
 |---|---|
-| ⚠️ Port 7860 is already in use | A previous Lumiverse process didn't shut down cleanly. LumiLauncher will kill it and retry automatically. |
-| ❌ Couldn't kill PID — try running as administrator | Windows blocked the process kill. Right-click LumiLauncher → Run as administrator. |
-| ❌ Lumiverse folder not found | The path in Settings doesn't exist. Update it to match your install location. |
+| Port 7860 is occupied | Check for another instance or service using that port. Close it yourself if appropriate, then retry. |
+| Select a Lumiverse folder | Choose the folder containing `start.ps1` in Settings. |
 | 💥 Lumiverse crashed | An extension or config error caused a crash. Check any extensions you recently changed. |
 | 🔔 Update available — N commits behind | There's a Lumiverse update ready. Go to the Updates tab to pull it. |
 | ❌ Git not found | Install [Git for Windows](https://git-scm.com/download/win) to use the update feature. |

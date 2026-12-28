@@ -24,9 +24,34 @@ let tray            = null;
 let ptyProcess      = null;
 let bbProcess       = null;   // BananaBread child process
 let isQuitting      = false;
-let isStopping      = false;
 let isBBStopping    = false;
-let isRunning       = false;
+const { probe, healthStatus } = require('./health');
+let lumiStatus = 'stopped';
+let bbStatus = 'stopped';
+let startedAt = 0;
+let pendingCheck;
+let restartTimer;
+let generation = 0;
+
+function checkHealth() {
+  const proc = ptyProcess;
+  if (!proc) return;
+  if (pendingCheck?.proc === proc) return pendingCheck.promise;
+  const promise = probe(LUMIVERSE_PORT).then(healthy => {
+    if (proc !== ptyProcess) return;
+    const status = healthStatus(healthy, lumiStatus, Date.now() - startedAt);
+    if (status !== lumiStatus) sendStatus(status);
+    if (healthy && !isSetupComplete()) {
+      markSetupComplete();
+      sendMode('launcher');
+    }
+  }).finally(() => {
+    if (pendingCheck?.proc === proc) pendingCheck = null;
+  });
+  pendingCheck = { proc, promise };
+  return promise;
+}
+
 let isBBRunning     = false;
 
 // ── Config ────────────────────────────────────────────────────────────────────
@@ -81,7 +106,7 @@ function parseLog(raw) {
   const line = raw.trim();
   const patterns = [
     { re: /EADDRINUSE|port.*in use|Failed to start server/i,
-      level: 'error', msg: '⚠️ Port 7860 is already in use. Killing the old process and retrying...' },
+      level: 'error', msg: '⚠️ Port 7860 is already in use. Close the conflicting service and retry.' },
     { re: /Server is running/i,
       level: 'success', msg: '✅ Lumiverse is up and running!' },
     { re: /Server crashed/i,
@@ -171,42 +196,34 @@ function spawnPty(lumiversePath) {
   ], { name: 'xterm-color', cols: 80, rows: 24, cwd: lumiversePath, env: process.env });
 
   proc.onData(data => {
+    if (proc !== ptyProcess) return;
     sendTermData(data);
     const lines = data.split(/\r?\n/);
     for (const line of lines) {
-      if (!line.trim() || isStopping || isQuitting) continue;
+      if (!line.trim() || isQuitting) continue;
       const parsed = parseLog(line);
-      if (parsed.level === 'success') {
-        isRunning = true;
-        sendStatus('running');
-        updateTray('running');
-        if (!isSetupComplete()) { markSetupComplete(); sendMode('launcher'); }
-      }
+      if (parsed.level === 'success') checkHealth();
       if (line.match(/Update available: (\d+) commits behind/i)) {
         const m = line.match(/Update available: (\d+) commits behind/i);
         sendUpdate({ type: 'lumiverse', status: 'available', commits: parseInt(m[1]) });
       }
-      if (line.match(/EADDRINUSE/i)) handlePortInUse();
     }
   });
 
   proc.onExit(({ exitCode }) => {
+    if (proc !== ptyProcess) return;
     ptyProcess = null;
-    isRunning = false;
-    if (!isQuitting && !isStopping) {
+    if (!isQuitting) {
       const cfg = loadConfig();
       if (exitCode !== 0 && cfg.autoRestart) {
         sendLog({ level: 'warn', msg: `⚠️ Lumiverse crashed (code ${exitCode}). Auto-restarting in 5 seconds...`, raw: '' });
-        sendStatus('starting');
-        setTimeout(() => { if (!isQuitting) startLumiverse(); }, 5000);
+        scheduleRestart(5000);
       } else {
         sendLog({ level: exitCode === 0 ? 'info' : 'error',
           msg: exitCode === 0 ? '⏹ Lumiverse stopped.' : `❌ Lumiverse exited unexpectedly (code ${exitCode}).`, raw: '' });
-        sendStatus('stopped');
-        updateTray('stopped');
+        sendStatus(exitCode === 0 ? 'stopped' : 'error');
       }
     }
-    isStopping = false;
   });
 
   return proc;
@@ -294,80 +311,52 @@ function stopBananaBread() {
 // ── Start / Stop / Restart ────────────────────────────────────────────────────
 
 async function startLumiverse() {
+  if (ptyProcess || lumiStatus === 'starting' || isQuitting) return;
+  const attempt = ++generation;
   const cfg = loadConfig();
-  const lumiversePath = cfg.lumiversePath;
-
-  if (!fs.existsSync(lumiversePath)) {
-    sendLog({ level: 'error', msg: `❌ Lumiverse folder not found at: ${lumiversePath} — go to Settings to fix this.`, raw: '' });
-    sendStatus('error');
-    return;
-  }
-
-  // start BananaBread first if enabled (non-blocking)
-  if (cfg.bananabreadEnabled) startBananaBread();
-
-  if (!isSetupComplete()) {
-    sendMode('terminal');
-    sendStatus('starting');
-    ptyProcess = spawnPty(lumiversePath);
-    return;
-  }
-
-  sendLog({ level: 'info', msg: '🔍 Checking port 7860...', raw: '' });
-  const inUse = await isPortInUse(LUMIVERSE_PORT);
-  if (inUse) {
-    sendLog({ level: 'warn', msg: '⚠️ Port 7860 is occupied. Attempting to free it...', raw: '' });
-    const pid = getPortPID(LUMIVERSE_PORT);
-    if (pid) {
-      const killed = killPID(pid);
-      if (killed) {
-        sendLog({ level: 'info', msg: `✓ Cleared old process (PID ${pid}). Starting fresh...`, raw: '' });
-        await new Promise(r => setTimeout(r, 1500));
-      } else {
-        sendLog({ level: 'error', msg: `❌ Couldn't kill PID ${pid} — try running LumiLauncher as administrator.`, raw: '' });
-        sendStatus('error');
-        return;
-      }
-    }
-  }
-
   sendStatus('starting');
-  sendLog({ level: 'info', msg: '🚀 Starting Lumiverse...', raw: '' });
-  ptyProcess = spawnPty(lumiversePath);
-}
-
-async function handlePortInUse() {
-  const pid = getPortPID(LUMIVERSE_PORT);
-  if (pid) { killPID(pid); sendLog({ level: 'info', msg: `✓ Freed port 7860 (killed PID ${pid}).`, raw: '' }); }
-}
-
-function stopLumiverse() {
-  isStopping = true;
-  if (ptyProcess) {
-    sendLog({ level: 'info', msg: '⏹ Stopping Lumiverse...', raw: '' });
-    try { ptyProcess.kill(); } catch {}
-    ptyProcess = null;
+  try {
+    if (!cfg.lumiversePath || !fs.existsSync(path.join(cfg.lumiversePath, 'start.ps1'))) {
+      throw new Error('Select a Lumiverse folder containing start.ps1 in Settings.');
+    }
+    const occupied = await isPortInUse(LUMIVERSE_PORT);
+    if (generation !== attempt) return;
+    if (occupied) throw new Error('Port 7860 is occupied. Close the conflicting service and retry.');
+    if (cfg.bananabreadEnabled && !bbProcess) startBananaBread();
+    if (!isSetupComplete()) sendMode('terminal');
+    startedAt = Date.now();
+    ptyProcess = spawnPty(cfg.lumiversePath);
+    if (!ptyProcess) sendStatus('error');
+  } catch (err) {
+    sendLog({ level: 'error', msg: err.message, raw: '' });
+    sendStatus('error');
   }
-  const pid = getPortPID(LUMIVERSE_PORT);
-  if (pid) killPID(pid);
-  isRunning = false;
-  sendStatus('stopped');
-  updateTray('stopped');
-  if (bbProcess) stopBananaBread();
-  setTimeout(() => { isStopping = false; }, 2000);
 }
 
-async function restartLumiverse() {
-  sendLog({ level: 'info', msg: '↺ Restarting Lumiverse...', raw: '' });
-  isStopping = true;
-  if (ptyProcess) { try { ptyProcess.kill(); } catch {} ptyProcess = null; }
-  const pid = getPortPID(LUMIVERSE_PORT);
-  if (pid) killPID(pid);
-  isRunning = false;
+function stopLumiverse(stopBB = true) {
+  generation++;
+  clearTimeout(restartTimer);
+  const proc = ptyProcess;
+  ptyProcess = null;
+  if (proc) {
+    sendLog({ level: 'info', msg: 'Stopping Lumiverse...', raw: '' });
+    try { proc.kill(); } catch {}
+  }
   sendStatus('stopped');
-  await new Promise(r => setTimeout(r, 2000));
-  isStopping = false;
-  startLumiverse();
+  if (stopBB && bbProcess) stopBananaBread();
+}
+
+function scheduleRestart(delay) {
+  sendStatus('starting');
+  restartTimer = setTimeout(() => {
+    lumiStatus = 'stopped';
+    startLumiverse();
+  }, delay);
+}
+
+function restartLumiverse() {
+  stopLumiverse(false);
+  scheduleRestart(2000);
 }
 
 // ── Lumiverse git update ──────────────────────────────────────────────────────
@@ -439,6 +428,8 @@ function checkForLauncherUpdate() {
 
 // ── Remote dashboard ─────────────────────────────────────────────────────────
 
+const remoteScript = fs.readFileSync(path.join(__dirname, 'remote.js'), 'utf8');
+
 function renderMobileHtml(token) {
   return `<!DOCTYPE html>
 <html lang="en">
@@ -468,7 +459,7 @@ function renderMobileHtml(token) {
   .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--text-mute); flex-shrink: 0; transition: background .3s; }
   .dot.running { background: var(--success); box-shadow: 0 0 6px var(--success); }
   .dot.starting { background: var(--warn); animation: pulse 1s infinite; }
-  .dot.error { background: var(--error); }
+  .dot.unresponsive, .dot.error { background: var(--error); }
   @keyframes pulse { 0%,100%{opacity:1}50%{opacity:.4} }
   .status-label { font-size: 13px; color: var(--text-dim); flex: 1; }
   .ws-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--error); }
@@ -534,90 +525,7 @@ function renderMobileHtml(token) {
 <div id="log"></div>
 
 <script>
-  const logEl = document.getElementById('log');
-  const lumiDot = document.getElementById('lumi-dot');
-  const lumiStatus = document.getElementById('lumi-status');
-  const wsDot = document.getElementById('ws-dot');
-  const wsLabel = document.getElementById('ws-label');
-  const btnStart = document.getElementById('btn-start');
-  const btnStop = document.getElementById('btn-stop');
-  const btnRestart = document.getElementById('btn-restart');
-  const bbSection = document.getElementById('bb-section');
-  const bbDot = document.getElementById('bb-dot');
-  const bbStatusEl = document.getElementById('bb-status');
-  const btnBbStart = document.getElementById('btn-bb-start');
-  const btnBbStop = document.getElementById('btn-bb-stop');
-
-  const STATUS_LABELS = {
-    stopped: 'Lumiverse is not running.',
-    starting: 'Starting Lumiverse...',
-    running: 'Lumiverse is running.',
-    error: 'Something went wrong.',
-  };
-  const BB_STATUS_LABELS = {
-    stopped: 'BananaBread is not running.',
-    starting: 'Starting BananaBread...',
-    running: 'BananaBread is running.',
-    error: 'BananaBread had a problem.',
-  };
-
-  let ws;
-  let reconnectTimer;
-  function connect() {
-    clearTimeout(reconnectTimer);
-    ws = new WebSocket('ws://' + location.host + location.search);
-    ws.onopen = () => { wsDot.className = 'ws-dot connected'; wsLabel.textContent = 'live'; };
-    ws.onclose = () => { wsDot.className = 'ws-dot'; wsLabel.textContent = 'disconnected'; reconnectTimer = setTimeout(connect, 3000); };
-    ws.onmessage = (e) => {
-      const msg = JSON.parse(e.data);
-      if (msg.type === 'status') setStatus(msg.data);
-      if (msg.type === 'bb-status') setBbStatus(msg.data);
-      if (msg.type === 'log') addLog(msg.data);
-      if (msg.type === 'init') {
-        setStatus(msg.status);
-        if (msg.bbEnabled) { bbSection.style.display = ''; setBbStatus(msg.bbStatus); }
-        msg.logs.forEach(addLog);
-      }
-    };
-  }
-  connect();
-
-  // mobile browsers suspend background WebSockets — reconnect right away when the tab comes back
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible' && (!ws || ws.readyState !== WebSocket.OPEN)) connect();
-  });
-
-  function send(action) { if (ws && ws.readyState === 1) ws.send(JSON.stringify({ action })); }
-  function openLumi() { window.open('http://' + location.hostname + ':7860', '_blank'); }
-  function clearLog() { logEl.innerHTML = ''; }
-
-  function setStatus(s) {
-    lumiDot.className = 'dot ' + s;
-    lumiStatus.textContent = STATUS_LABELS[s] || s;
-    btnStart.disabled   = s === 'starting' || s === 'running';
-    btnStop.disabled    = s === 'stopped'  || s === 'error';
-    btnRestart.disabled = s === 'stopped'  || s === 'error' || s === 'starting';
-  }
-
-  function setBbStatus(s) {
-    bbDot.className = 'dot ' + s;
-    bbStatusEl.textContent = BB_STATUS_LABELS[s] || s;
-    btnBbStart.disabled = s === 'starting' || s === 'running';
-    btnBbStop.disabled  = s === 'stopped'  || s === 'error';
-  }
-
-  function addLog(entry) {
-    const now = new Date();
-    const ts = [now.getHours(), now.getMinutes(), now.getSeconds()].map(n => String(n).padStart(2,'0')).join(':');
-    const line = document.createElement('div');
-    line.className = 'log-line ' + entry.level;
-    line.innerHTML = '<span class="log-time">' + ts + '</span><span class="log-msg">' + esc(entry.msg) + '</span>';
-    logEl.appendChild(line);
-    logEl.scrollTop = logEl.scrollHeight;
-  }
-
-  function esc(s) { return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }
-  setStatus('stopped');
+${remoteScript}
 </script>
 </body>
 </html>`;
@@ -733,7 +641,7 @@ function startRemoteServer() {
       res.end('Forbidden — missing or invalid key.');
       return;
     }
-    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
     res.end(renderMobileHtml(token));
   });
 
@@ -742,19 +650,30 @@ function startRemoteServer() {
   wss.on('connection', (ws, req) => {
     if (!checkRemoteToken(req.url, token)) { ws.close(1008, 'unauthorized'); return; }
     remoteClients.add(ws);
-    // send current state + recent logs
-    const liveCfg = loadConfig();
-    ws.send(JSON.stringify({
-      type: 'init',
-      status: isRunning ? 'running' : 'stopped',
-      bbEnabled: !!liveCfg.bananabreadEnabled,
-      bbStatus: isBBRunning ? 'running' : 'stopped',
-      logs: recentLogs.slice(-50),
-    }));
+    // Clear abandoned connections even if the phone suspended its timers.
+    let alive = true;
+    const ping = setInterval(() => {
+      if (!alive) return ws.terminate();
+      alive = false;
+      ws.ping();
+    }, 30000);
+    ws.on('pong', () => { alive = true; });
+    ws.once('close', () => clearInterval(ping));
+    async function snapshot(type) {
+      await checkHealth();
+      if (ws.readyState !== 1) return;
+      ws.send(JSON.stringify({
+        type, status: lumiStatus, bbStatus,
+        bbEnabled: !!loadConfig().bananabreadEnabled,
+        logs: type === 'init' ? recentLogs.slice(-50) : undefined,
+      }));
+    }
+    snapshot('init');
 
     ws.on('message', (raw) => {
       try {
         const { action } = JSON.parse(raw.toString());
+        if (action === 'refresh') snapshot('snapshot');
         if (action === 'start')    startLumiverse();
         if (action === 'stop')     stopLumiverse();
         if (action === 'restart')  restartLumiverse();
@@ -805,10 +724,13 @@ function sendLog(entry) {
   broadcastToRemote({ type: 'log', data: entry });
 }
 function sendStatus(status) {
+  lumiStatus = status;
+  updateTray(status);
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('status', status);
   broadcastToRemote({ type: 'status', data: status });
 }
 function sendBBStatus(status){
+  bbStatus = status;
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('bb-status', status);
   broadcastToRemote({ type: 'bb-status', data: status });
 }
@@ -910,7 +832,8 @@ ipcMain.on('open-bb-browser',         ()          => shell.openExternal(`http://
 ipcMain.on('clear-logs',              ()          => { if (mainWindow) mainWindow.webContents.send('clear-logs'); });
 ipcMain.handle('get-config',          ()          => loadConfig());
 ipcMain.on('save-config', (_, cfg) => saveConfig({ ...loadConfig(), ...cfg }));
-ipcMain.handle('is-running',          ()          => isRunning);
+ipcMain.handle('is-running',          ()          => lumiStatus === 'running');
+ipcMain.handle('lumi-status', () => lumiStatus);
 ipcMain.handle('is-bb-running',       ()          => isBBRunning);
 ipcMain.handle('is-setup-complete',   ()          => isSetupComplete());
 ipcMain.on('window-minimize',         ()          => mainWindow?.minimize());
@@ -931,7 +854,7 @@ ipcMain.on('reset-setup', () => { try { fs.unlinkSync(SETUP_DONE_PATH); } catch 
 
 function updateTray(status) {
   if (!tray) return;
-  const labels = { running: '● Lumiverse running', stopped: '○ Lumiverse stopped', error: '✕ Lumiverse error' };
+  const labels = { starting: 'Starting', unresponsive: 'Unresponsive', running: '● Lumiverse running', stopped: '○ Lumiverse stopped', error: '✕ Lumiverse error' };
   tray.setToolTip(`LumiLauncher — ${labels[status] || ''}`);
 }
 
@@ -969,6 +892,8 @@ function createWindow() {
     },
     icon: path.join(__dirname, 'assets', 'icon.ico'),
   });
+  const closeShell = require('./desktop-shell')(ipcMain, mainWindow, loadConfig);
+  app.once('before-quit', closeShell);
   mainWindow.loadFile('index.html');
   mainWindow.on('close', (e) => { if (!isQuitting) { e.preventDefault(); mainWindow.hide(); } });
 }
@@ -977,6 +902,7 @@ function createWindow() {
 
 app.whenReady().then(() => {
   app.setAppUserModelId('com.bumyann.lumilauncher');
+  setInterval(checkHealth, 5000).unref();
   createWindow();
   createTray();
   setupAutoUpdater();

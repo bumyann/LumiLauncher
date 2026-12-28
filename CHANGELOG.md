@@ -11,14 +11,14 @@ A proper PowerShell tab + a little less guesswork when you're checking on Lumive
 
 ### New
 
-- **PowerShell tab** — to the person who asked how to run Git commands after first-time setup, this one's for you! Open PowerShell on your PC and you're already in your Lumiverse folder. Try `git status` even with the server stopped. Switch tabs and your session stays open.
-- **Server health checks** — LumiLauncher now checks whether Lumiverse responds on port 7860 every five seconds while it's running. If the process is still there but the web server stops answering, you'll see “Lumiverse is not responding.”
+- PowerShell tab — Open PowerShell on your PC and you're already in your Lumiverse folder. Switch tabs and your session stays open.
+- Server health checks — LumiLauncher now checks whether Lumiverse responds on port 7860 every five seconds while it's running. If the process is still there but the web server stops answering, you'll see “Lumiverse is not responding.”
 
 ### Fixed
 
-- **The dashboard could lie to you after a nap.** Locking your phone could leave you staring at an old green dot. When you come back, the dashboard reconnects and asks for a fresh status.
-- **Lost connection?** You'll see “Status unknown” and the controls will stay disabled until your phone hears back from LumiLauncher. Now you can tell when it's the connection acting up.
-- **Port 7860 already taken?** The launcher used to try to kill whatever was using it. Now it warns you and lets you decide what to close.
+- The dashboard could lie to you after a nap. Locking your phone could leave you staring at an old green dot. When you come back, the dashboard reconnects and asks for a fresh status.
+- Lost connection? You'll see “Status unknown” and the controls will stay disabled until your phone hears back from LumiLauncher. Now you can tell when it's the connection acting up.
+- Port 7860 already taken? The launcher used to try to kill whatever was using it. Now it warns you and lets you decide what to close.
 
 ### Updated
 
